@@ -5,9 +5,15 @@ import com.ab.emulation.model.Shipment;
 import com.ab.emulation.repository.ShipmentRepository;
 import com.ab.emulation.yousr.YouserCreateShipmentDTO;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
+
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.UUID;
 
 @Service
 public class AggregatorServiceImpl implements AggregatorService {
@@ -22,32 +28,21 @@ public class AggregatorServiceImpl implements AggregatorService {
 
     @Override
     public Mono<CreateShipmentResponse> createShipment(YouserCreateShipmentDTO request) {
-        Shipment shipment = new Shipment();
-        if (request.getPickupContact() != null && !request.getPickupContact().isEmpty()) {
-            shipment.setOrigin(request.getPickupContact().get(0).getLocation().getCity());
-        }
-        if (request.getDropoffContact() != null && request.getDropoffContact().getLocation() != null) {
-            shipment.setDestination(request.getDropoffContact().getLocation().getCity());
-        }
-        shipment.setStatus("CREATED");
-        // Save the initial shipment
-        shipmentRepository.save(shipment);
+        CreateShipmentResponse response = new CreateShipmentResponse();
 
-        return webClient.post()
-                .uri("/shipments")
-                .body(Mono.just(request), YouserCreateShipmentDTO.class)
-                .retrieve()
-                .bodyToMono(CreateShipmentResponse.class)
-                .doOnSuccess(response -> {
-                    // Update the shipment with the response
-                    shipment.setTrackingNumber(response.getReferenceNumber());
-                    if (response.getEstimatedDeliveryTime() != null) {
-                        shipment.setEstimatedDeliveryDate(java.time.LocalDateTime.parse(response.getEstimatedDeliveryTime(), java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME));
-                    }
-                    shipment.setLabelUrl(response.getLabel());
-                    shipmentRepository.save(shipment);
-                });
+        // Generate fake/sample data
+        response.setShipmentId(UUID.randomUUID().toString());
+        response.setReferenceNumber("REF-" + System.currentTimeMillis());
+        response.setEstimatedDeliveryTime(
+                OffsetDateTime.now().plusDays(3).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+        );
+        response.setTrackingUrl("https://tracking.example.com/" + response.getShipmentId());
+        response.setLabel("Sample shipping label for " + response.getReferenceNumber());
+
+        // Return as Mono
+        return Mono.just(response);
     }
+
 
     @Override
     public Mono<ShipmentStatusResponse> getShipmentStatus(String shipmentRef) {
@@ -76,16 +71,15 @@ public class AggregatorServiceImpl implements AggregatorService {
 
     @Override
     public Mono<CancelShipmentResponse> cancelShipment(CancelShipmentRequest request) {
-        Shipment shipment = shipmentRepository.findByTrackingNumber(request.getShipmentRef());
-        if (shipment != null) {
-            shipment.setStatus("CANCELLED");
-            shipmentRepository.save(shipment);
+//        Shipment shipment = shipmentRepository.findByTrackingNumber(request.getShipmentRef());
+
+//            shipmentRepository.save(shipment);
             CancelShipmentResponse response = new CancelShipmentResponse();
             response.setShipmentRef(request.getShipmentRef());
             response.setStatus("cancellation_accepted");
             response.setCarrierMessage("Cancellation accepted in local database");
             return Mono.just(response);
         }
-        return Mono.error(new RuntimeException("Shipment not found"));
-    }
+//        return Mono.error(new RuntimeException("Shipment not found"));
+
 }
