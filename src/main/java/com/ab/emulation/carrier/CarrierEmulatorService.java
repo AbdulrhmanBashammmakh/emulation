@@ -41,34 +41,52 @@ public class CarrierEmulatorService {
     public CreateShipmentResponseDTO createShipment(CreateShipmentRequestDTO request) {
         log.info("Create shipment request received: {}", request != null ? "with data" : "null request");
         if (request != null) {
+            log.info("Request shipment ID: {}", request.getShipmentId());
             log.info("Creating shipment for dropoff: {}", request.getDropoff() != null ? request.getDropoff().getName() : "unknown");
         }
         
-        // Use the original shipment ID from the request if available, otherwise generate one
+        // Use the original shipment ID from the request - this is what the aggregator will recognize
         String originalShipmentId = (request != null) ? request.getShipmentId() : null;
-        String shipmentId = originalShipmentId != null ? originalShipmentId : "SHIP-" + System.currentTimeMillis();
         
-        // The reference number should match what the aggregator expects - typically the shipment ID
-        String referenceNumber = shipmentId;  // Use the shipment ID as the reference number for webhook
-        String trackingUrl = "http://mock-carrier.com/tracking/" + shipmentId;
+        // Generate a new carrier-specific shipment ID
+        String carrierShipmentId = "SHIP-" + System.currentTimeMillis();
+        
+        // For webhooks, we need to use an ID that the aggregator recognizes.
+        // If the request shipment ID is available and valid, use it; otherwise, we need a fallback
+        String referenceNumberForWebhook;
+        if (originalShipmentId != null && !originalShipmentId.trim().isEmpty()) {
+            referenceNumberForWebhook = originalShipmentId;
+            log.debug("Using original shipment ID for webhook: {}", referenceNumberForWebhook);
+        } else {
+            // If original ID is not available, log a warning but still proceed
+            // The aggregator should reject invalid reference numbers gracefully
+            referenceNumberForWebhook = originalShipmentId; // Keep it null to expose the real issue
+            log.warn("Original shipment ID not available in request - this may cause webhook failures");
+        }
+        
+        String trackingUrl = "http://mock-carrier.com/tracking/" + carrierShipmentId;
 
         CreateShipmentResponseDTO response = CreateShipmentResponseDTO.builder()
-                .shipmentId(shipmentId)
-                .referenceNumber(referenceNumber)
+                .shipmentId(carrierShipmentId)  // Return the carrier's shipment ID
+                .referenceNumber(carrierShipmentId)  // Use carrier ID in response
                 .estimatedDeliveryTime("2-3 days")
                 .trackingUrl(trackingUrl)
-                .label("mock-label-data-for-" + shipmentId)
+                .label("mock-label-data-for-" + carrierShipmentId)
                 .build();
         
-        log.info("Shipment created successfully, ID: {}, reference: {}", shipmentId, referenceNumber);
+        log.info("Shipment created successfully, carrier ID: {}, reference ID for webhook: {}", carrierShipmentId, referenceNumberForWebhook);
         
-        // Send a status update webhook to the aggregator for the new shipment
+        // Send a status update webhook to the aggregator
         try {
-            carrierWebhookService.sendStatusUpdate(aggregatorBaseUrl, referenceNumber, 
-                                                 "CREATED", "CREATED", "EMU", null, null);
-            log.info("Webhook sent to aggregator for shipment: {} with status: CREATED", referenceNumber);
+            if (referenceNumberForWebhook != null && !referenceNumberForWebhook.trim().isEmpty()) {
+                carrierWebhookService.sendStatusUpdate(aggregatorBaseUrl, referenceNumberForWebhook, 
+                                                     "CREATED", "CREATED", "EMU", null, null);
+                log.info("Webhook sent to aggregator for shipment: {} with status: CREATED", referenceNumberForWebhook);
+            } else {
+                log.warn("Skipping webhook - no valid reference number available");
+            }
         } catch (Exception e) {
-            log.error("Failed to send webhook to aggregator for shipment: {}", referenceNumber, e);
+            log.error("Failed to send webhook to aggregator for shipment: {}", referenceNumberForWebhook, e);
         }
         
         return response;
